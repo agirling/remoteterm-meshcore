@@ -113,6 +113,7 @@ Wraps `CommunityMqttPublisher` from `app/fanout/community_mqtt.py`. Config blob:
 - Only publishes raw packets (on_message is a no-op)
 - The published `raw` field is always the original packet hex.
 - When a direct packet includes a `path` field, it is emitted as comma-separated hop identifiers exactly as the packet reports them. Token width varies with the packet's path hash mode (`1`, `2`, or `3` bytes per hop); there is no legacy flat per-byte companion field.
+- `meshtender_tx` (default off), `meshtender_server_key` (blank = MeshTender production key): MeshTender TX relay (`app/fanout/meshtender.py`, port of MeshTender firmware protocol v1). Subscribes to `meshtender/v1/<KEY>/tx`, checks the signed frame (signer must equal the server key, since a companion has no ACL), transmits it unchanged with companion `CMD_SEND_RAW_PACKET` (65, firmware 1.17+), and publishes `{"v":1,"id":..,"ok":..}` to `meshtender/v1/<KEY>/txresult`.
 
 ### bot (bot.py)
 Wraps bot code execution via `app/fanout/bot_exec.py`. Config blob:

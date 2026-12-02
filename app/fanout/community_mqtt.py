@@ -19,6 +19,7 @@ from typing import Any, Protocol
 
 import aiomqtt
 
+from app.fanout import meshtender
 from app.fanout.mqtt_base import BaseMqttPublisher, build_tls_context
 from app.keystore import ed25519_sign_expanded
 from app.path_utils import calculate_packet_hash, parse_packet_envelope, split_path_hex
@@ -68,6 +69,8 @@ class CommunityMqttSettings(Protocol):
     community_mqtt_email: str
     community_mqtt_token_audience: str
     community_mqtt_websocket_path: str
+    community_mqtt_meshtender_tx: bool
+    community_mqtt_meshtender_server_key: str
 
 
 def _base64url_encode(data: bytes) -> str:
@@ -245,6 +248,8 @@ class CommunityMqttPublisher(BaseMqttPublisher):
         self._stats_supported: bool | None = None
         self._last_stats_fetch: float = 0.0
         self._last_status_publish: float = 0.0
+        self._meshtender_task: asyncio.Task[None] | None = None
+        self._meshtender_seen = meshtender.new_replay_ring()
 
     async def start(self, settings: object) -> None:
         self._key_unavailable_warned = False
@@ -494,9 +499,63 @@ class CommunityMqttPublisher(BaseMqttPublisher):
         await self.publish(status_topic, payload, retain=True)
         self._last_status_publish = time.monotonic()
 
+    async def stop(self) -> None:
+        self._stop_meshtender()
+        await super().stop()
+
     async def _on_connected_async(self, settings: object) -> None:
         """Publish a retained online status message after connecting."""
         await self._publish_status(settings)  # type: ignore[arg-type]
+        await self._start_meshtender(settings)  # type: ignore[arg-type]
+
+    def _stop_meshtender(self) -> None:
+        if self._meshtender_task is not None and not self._meshtender_task.done():
+            self._meshtender_task.cancel()
+        self._meshtender_task = None
+
+    async def _start_meshtender(self, settings: CommunityMqttSettings) -> None:
+        """Subscribe to MeshTender TX frames when the owner turned the relay on."""
+        from app.keystore import get_public_key
+
+        self._stop_meshtender()
+        public_key = get_public_key()
+        client = self._client
+        if not getattr(settings, "community_mqtt_meshtender_tx", False) or public_key is None:
+            return
+        if client is None:
+            return
+        pubkey_hex = public_key.hex().upper()
+        server_key = bytes.fromhex(
+            getattr(settings, "community_mqtt_meshtender_server_key", "")
+            or meshtender.DEFAULT_SERVER_KEY
+        )
+        await client.subscribe(meshtender.tx_topic(pubkey_hex), qos=1)
+        logger.info("%s: MeshTender TX relay subscribed", self._integration_label())
+        self._meshtender_task = asyncio.create_task(
+            self._meshtender_listen(client, public_key, server_key, pubkey_hex)
+        )
+
+    async def _meshtender_listen(
+        self, client: aiomqtt.Client, public_key: bytes, server_key: bytes, pubkey_hex: str
+    ) -> None:
+        topic = meshtender.tx_topic(pubkey_hex)
+        try:
+            async for message in client.messages:
+                # Retained frames are dropped without a result, as on the firmware.
+                if message.retain or not message.topic.matches(topic):
+                    continue
+                if not isinstance(message.payload, (bytes, bytearray)):
+                    continue
+                try:
+                    result = await meshtender.relay_frame(
+                        bytes(message.payload), public_key, server_key, self._meshtender_seen
+                    )
+                except Exception:
+                    logger.exception("%s: MeshTender relay failed", self._integration_label())
+                    continue
+                await self.publish(meshtender.txresult_topic(pubkey_hex), result)
+        except aiomqtt.MqttError:
+            pass  # connection closed; the next connect starts a new listener
 
     async def _on_periodic_wake(self, elapsed: float) -> None:
         if not self._settings:
