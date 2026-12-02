@@ -137,7 +137,7 @@ async def test_community_publisher_relays_tx_frames():
         for m in messages:
             yield m
 
-    client = SimpleNamespace(subscribe=AsyncMock(), messages=iterate())
+    client = SimpleNamespace(subscribe=AsyncMock(return_value=[1]), messages=iterate())
     publisher = CommunityMqttPublisher()
     publisher._client = client
     publisher.publish = AsyncMock()
@@ -171,3 +171,16 @@ async def test_community_publisher_relay_off_by_default():
         await publisher._start_meshtender(SimpleNamespace())
     client.subscribe.assert_not_awaited()
     assert publisher._meshtender_task is None
+
+
+async def test_community_publisher_logs_refused_subscription(caplog):
+    from app.fanout.community_mqtt import CommunityMqttPublisher
+
+    client = SimpleNamespace(subscribe=AsyncMock(return_value=[0x80]))
+    publisher = CommunityMqttPublisher()
+    publisher._client = client
+    settings = SimpleNamespace(community_mqtt_meshtender_tx=True)
+    with patch("app.keystore.get_public_key", return_value=TARGET_KEY):
+        await publisher._start_meshtender(settings)
+    assert publisher._meshtender_task is None
+    assert "broker refused the MeshTender subscription" in caplog.text

@@ -144,7 +144,15 @@ async def _transmit(packet: bytes) -> str:
 async def relay_frame(buf: bytes, target_key: bytes, server_key: bytes, seen: deque[bytes]) -> dict:
     """Check one TX frame, transmit it if it passes, and return the txresult payload."""
     request_id = peek_request_id(buf)
-    code, packet, sig = check_frame(buf, target_key, server_key, int(time.time()), seen)
+    now = int(time.time())
+    if len(buf) >= 10:
+        logger.debug(
+            "MeshTender: request %d, %d bytes, frame time %+ds from ours",
+            request_id,
+            len(buf),
+            int.from_bytes(buf[6:10], "little") - now,
+        )
+    code, packet, sig = check_frame(buf, target_key, server_key, now, seen)
     if code == "ok":
         code = await _transmit(packet)
         if code == "ok":
