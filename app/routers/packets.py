@@ -1,15 +1,23 @@
 import logging
 from hashlib import sha256
 from sqlite3 import OperationalError
+from typing import Annotated
 
 import aiosqlite
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
 from app.database import db
 from app.decoder import parse_packet, try_decrypt_packet_with_channel_key
-from app.models import RawPacketDecryptedInfo, RawPacketDetail
+from app.models import (
+    PacketReach,
+    RawPacketDecryptedInfo,
+    RawPacketDetail,
+    RawPacketHistoryItem,
+    RawPacketHistoryPage,
+)
 from app.packet_processor import create_message_from_decrypted, run_historical_dm_decryption
+from app.path_utils import calculate_packet_hash
 from app.region_resolver import resolve_region
 from app.repository import (
     AppSettingsRepository,
@@ -18,10 +26,16 @@ from app.repository import (
     RawPacketRepository,
 )
 from app.services.messages import backfill_message_regions
+from app.services.reach import check_reach
 from app.websocket import broadcast_success
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/packets", tags=["packets"])
+
+HISTORY_MAX_LIMIT = 1000
+
+# Bounded so the value (plus one) always fits a SQLite INTEGER.
+SqliteInt = Annotated[int, Query(ge=0, le=2**62)]
 
 
 class DecryptRequest(BaseModel):
@@ -122,6 +136,52 @@ async def _run_historical_channel_decryption(
         )
 
 
+@router.get("", response_model=RawPacketHistoryPage)
+async def list_raw_packets(
+    since: SqliteInt,
+    until: SqliteInt,
+    limit: Annotated[int, Query(ge=1, le=HISTORY_MAX_LIMIT)] = HISTORY_MAX_LIMIT,
+    before_timestamp: SqliteInt | None = None,
+    before_id: SqliteInt | None = None,
+) -> RawPacketHistoryPage:
+    """List stored packets in a time range (inclusive unix seconds), newest first.
+
+    To page, pass the last item's ``timestamp`` and ``id`` back as
+    ``before_timestamp`` and ``before_id``.
+    """
+    if since > until:
+        raise _bad_request("since must not be after until")
+    if (before_timestamp is None) != (before_id is None):
+        raise _bad_request("before_timestamp and before_id must be given together")
+    before = (
+        (before_timestamp, before_id)
+        if before_timestamp is not None and before_id is not None
+        else None
+    )
+
+    rows = await RawPacketRepository.list_range(since, until, limit + 1, before)
+    packets = []
+    for row in rows[:limit]:
+        info = None
+        if row["type"] is not None:
+            is_channel = row["type"] == "CHAN"
+            info = RawPacketDecryptedInfo(
+                channel_name=row["channel_name"],
+                sender=row["sender_name"],
+                contact_key=row["sender_key"] if is_channel else row["conversation_key"],
+            )
+        packets.append(
+            RawPacketHistoryItem(
+                id=row["id"],
+                timestamp=row["timestamp"],
+                data=row["data"].hex(),
+                decrypted=row["message_id"] is not None,
+                decrypted_info=info,
+            )
+        )
+    return RawPacketHistoryPage(packets=packets, has_more=len(rows) > limit)
+
+
 @router.get("/undecrypted/count")
 async def get_undecrypted_count() -> dict:
     """Get the count of undecrypted packets."""
@@ -200,6 +260,25 @@ async def get_raw_packet(packet_id: int) -> RawPacketDetail:
         transport_code=transport_code,
         region=region,
     )
+
+
+@router.get("/{packet_id}/reach", response_model=PacketReach)
+async def get_packet_reach(packet_id: int) -> PacketReach:
+    """Ask the enabled public packet collectors who else heard this packet."""
+    settings = await AppSettingsRepository.get()
+    if not settings.reach_analyzer and not settings.reach_corescope_url:
+        raise HTTPException(status_code=409, detail="Check Reach is turned off in Settings")
+    packet_row = await RawPacketRepository.get_by_id(packet_id)
+    if packet_row is None:
+        raise HTTPException(status_code=404, detail="Raw packet not found")
+    try:
+        return await check_reach(
+            calculate_packet_hash(packet_row[1]),
+            analyzer=settings.reach_analyzer,
+            corescope_url=settings.reach_corescope_url,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/decrypt/historical", response_model=DecryptResult)

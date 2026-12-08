@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from app.path_utils import normalize_contact_route, normalize_route_override
 
@@ -514,6 +514,18 @@ class RawPacketBroadcast(BaseModel):
     )
 
 
+class PacketReach(BaseModel):
+    """Who else heard a packet, according to public packet collectors."""
+
+    packet_hash: str
+    observer_count: int = Field(description="Distinct observers that heard the packet")
+    regions: list[str] = Field(description="IATA region codes of those observers")
+    max_hops: int = Field(description="Longest path, in hops, any observer heard it over")
+    sources: list[str] = Field(description="Sources that answered")
+    warnings: list[str] = Field(description="Sources that failed")
+    checked_at: int
+
+
 class RawPacketDetail(BaseModel):
     """Stored raw-packet detail returned by the packet API."""
 
@@ -535,6 +547,25 @@ class RawPacketDetail(BaseModel):
         default=None,
         description="Resolved region name for the transport code, if it matched a known region",
     )
+
+
+class RawPacketHistoryItem(BaseModel):
+    """One stored packet in a range listing.
+
+    Deliberately lean: message text and region detail stay on
+    ``GET /packets/{packet_id}``, fetched when a packet is inspected.
+    """
+
+    id: int
+    timestamp: int
+    data: str = Field(description="Hex-encoded packet data")
+    decrypted: bool = False
+    decrypted_info: RawPacketDecryptedInfo | None = None
+
+
+class RawPacketHistoryPage(BaseModel):
+    packets: list[RawPacketHistoryItem] = Field(description="Newest first")
+    has_more: bool = Field(description="True when older packets remain in the range")
 
 
 class SendMessageRequest(BaseModel):
@@ -1085,6 +1116,29 @@ class AppSettings(BaseModel):
     ollama_model: str = Field(
         default="",
         description="Ollama model used for unread channel summaries (e.g. phi3:mini)",
+    )
+    llm_provider: str = Field(
+        default="ollama",
+        description="Unread-summary provider: ollama, openai (OpenAI-compatible) or anthropic",
+    )
+    llm_api_key: str = Field(
+        default="",
+        exclude=True,
+        description="API key for the summary provider. Write-only: never returned by the API",
+    )
+
+    @computed_field(description="True when a summary-provider API key is stored")
+    @property
+    def llm_api_key_set(self) -> bool:
+        return bool(self.llm_api_key)
+
+    reach_analyzer: bool = Field(
+        default=False,
+        description="Allow Check Reach lookups against MeshCore Analyzer (sends the packet hash)",
+    )
+    reach_corescope_url: str = Field(
+        default="",
+        description="CoreScope instance for Check Reach lookups; empty disables it",
     )
     send_gap_seconds: float = Field(
         default=DEFAULT_SEND_GAP_SECONDS,

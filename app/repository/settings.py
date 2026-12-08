@@ -53,6 +53,10 @@ class SettingsUpdate(TypedDict, total=False):
     ollama_base_url: str | None
     ollama_model: str | None
     send_gap_seconds: float | None
+    reach_analyzer: bool | None
+    reach_corescope_url: str | None
+    llm_provider: str | None
+    llm_api_key: str | None
 
 
 def _column(row: Any, name: str) -> Any:
@@ -131,6 +135,10 @@ class AppSettingsRepository:
             ollama_enabled=bool(_column(row, "ollama_enabled")),
             ollama_base_url=_column(row, "ollama_base_url") or _DEFAULT_OLLAMA_BASE_URL,
             ollama_model=_column(row, "ollama_model") or "",
+            reach_analyzer=bool(_column(row, "reach_analyzer")),
+            llm_provider=_column(row, "llm_provider") or "ollama",
+            llm_api_key=_column(row, "llm_api_key") or "",
+            reach_corescope_url=_column(row, "reach_corescope_url") or "",
             send_gap_seconds=_number_column(
                 row, "send_gap_seconds", float, DEFAULT_SEND_GAP_SECONDS
             ),

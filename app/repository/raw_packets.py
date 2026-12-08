@@ -2,6 +2,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from hashlib import sha256
+from sqlite3 import Row
 
 from app.database import Database, db
 from app.decoder import PayloadType, extract_payload, get_packet_payload_type
@@ -108,23 +109,29 @@ class RawPacketRepository:
         ``fetchall()`` before releasing, so no prepared statement is alive
         at a yield boundary.
 
-        ``last_id`` advances per row, not per yield, so external filters
+        The cursor is ``(timestamp, id)``, the order of the
+        ``(message_id, timestamp)`` index, so each batch is an index range.
+        Ordering by ``id`` alone made SQLite sort every undecrypted row per
+        batch: minutes of DB work per scan on a large database.
+
+        The cursor advances per row, not per yield, so external filters
         (see ``stream_undecrypted_text_messages``) that drop rows do not
         cause a re-scan of skipped IDs.
         """
-        last_id = -1
+        last = (-1, -1)
         while True:
             async with db.readonly() as conn:
                 async with conn.execute(
                     "SELECT id, data, timestamp FROM raw_packets "
-                    "WHERE message_id IS NULL AND id > ? ORDER BY id ASC LIMIT ?",
-                    (last_id, batch_size),
+                    "WHERE message_id IS NULL AND (timestamp, id) > (?, ?) "
+                    "ORDER BY timestamp, id LIMIT ?",
+                    (*last, batch_size),
                 ) as cursor:
                     rows = await cursor.fetchall()
             if not rows:
                 return
             for row in rows:
-                last_id = row["id"]
+                last = (row["timestamp"], row["id"])
                 yield (row["id"], bytes(row["data"]), row["timestamp"])
 
     @staticmethod
@@ -205,6 +212,37 @@ class RawPacketRepository:
         if not row:
             return None
         return (row["id"], bytes(row["data"]), row["timestamp"], row["message_id"])
+
+    @staticmethod
+    async def list_range(
+        since: int, until: int, limit: int, before: tuple[int, int] | None = None
+    ) -> list[Row]:
+        """Packets with since <= timestamp <= until, newest first, at most ``limit``.
+
+        ``before`` is the (timestamp, id) of the last row of the previous page.
+        Folding ``until`` into that keyset leaves one upper bound, so every page
+        is a single seek on idx_raw_packets_timestamp. The joins are primary-key
+        lookups, done only for rows inside LIMIT.
+        """
+        end = (until + 1, 0)  # row ids start at 1
+        if before is not None:
+            end = min(end, before)
+        async with db.readonly() as conn:
+            async with conn.execute(
+                """
+                SELECT r.id, r.timestamp, r.data, r.message_id,
+                       m.type, m.conversation_key, m.sender_name, m.sender_key,
+                       c.name AS channel_name
+                FROM raw_packets r
+                LEFT JOIN messages m ON m.id = r.message_id
+                LEFT JOIN channels c ON m.type = 'CHAN' AND c.key = UPPER(m.conversation_key)
+                WHERE r.timestamp >= ? AND (r.timestamp, r.id) < (?, ?)
+                ORDER BY r.timestamp DESC, r.id DESC
+                LIMIT ?
+                """,
+                (since, *end, limit),
+            ) as cursor:
+                return list(await cursor.fetchall())
 
     @staticmethod
     async def prune_old_undecrypted(max_age_days: int) -> int:

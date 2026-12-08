@@ -122,8 +122,9 @@ frontend/src/
 │   ├── SettingsModal.tsx       # Layout shell — delegates to settings/ sections
 │   ├── SecurityWarningModal.tsx # Startup warning for trusted-network / bot execution posture
 │   ├── RawPacketList.tsx
-│   ├── RawPacketFeedView.tsx   # Live raw packet feed + session stats drawer
-│   ├── RawPacketDetailModal.tsx # On-demand packet inspector dialog
+│   ├── RawPacketFeedView.tsx   # Live/stored raw packet feed, stats drawer, docked inspector
+│   ├── PacketRangePicker.tsx  # Live/stored time-range select + load status (feed and visualizer)
+│   ├── RawPacketDetailModal.tsx # Packet inspector: dialog and docked panel
 │   ├── MapView.tsx
 │   ├── TracePane.tsx           # Multi-hop route trace builder/results view
 │   ├── VisualizerView.tsx
@@ -420,6 +421,7 @@ Clicking a contact's avatar in `ChatHeader` or `MessageList` opens a `ContactInf
 - Header: avatar, name, public key, type badge, on-radio badge
 - Info grid: last seen, first heard, last contacted, distance, hops
 - GPS location (clickable → map)
+- Location mini-map (Leaflet) when the contact has advertised coordinates
 - On-demand LPP telemetry: "Request" button fetches `POST /contacts/{key}/telemetry`, displays sensor readings via `LppSensorRow`, optional GPS mini-map (Leaflet), and history chart (Recharts). Opt-in tracking toggle uses `POST /settings/tracked-telemetry-contacts/toggle`.
 - Favorite toggle
 - Name history ("Also Known As") — shown only when the contact has used multiple names
@@ -563,6 +565,12 @@ PYTHONPATH=. uv run pytest tests/ -v
 ### Contacts use mention styling for unread DMs
 
 This is intentional. In the sidebar, unread direct messages for actual contact conversations are treated as mention-equivalent for badge styling. That means both the Contacts section header and contact unread badges themselves use the highlighted mention-style colors for unread DMs, including when those contacts appear in Favorites. Repeaters do not inherit this rule, and channel badges still use mention styling only for real `@[name]` mentions.
+
+### Stored packet ranges
+
+`RawPacketFeedView` and `VisualizerView` can show a stored time range instead of Live. `hooks/usePacketHistory.ts` pages `GET /api/packets` up to `HISTORY_PACKET_CAP` into local state; never put history in `rawPacketStore`. A range change aborts the previous load. Stored packets have no RSSI/SNR and appear once, with the first-heard path. `RawPacketList` virtualizes lists longer than the live buffer and shows the date on packets not from today.
+
+Clicking a packet in either view opens `DockedPacketInspector` beside (or, on mobile, below) the list, so another row can be clicked. Feed autoscroll pauses while it is open.
 
 ### RawPacketList autoscroll
 

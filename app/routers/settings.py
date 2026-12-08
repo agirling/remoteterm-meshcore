@@ -19,6 +19,7 @@ from app.repository import (
     RepeaterTelemetryRepository,
 )
 from app.services.ollama_summary import OllamaConfigError, normalize_ollama_base_url
+from app.services.reach import normalize_corescope_url
 from app.telemetry_interval import (
     DEFAULT_TELEMETRY_INTERVAL_HOURS,
     TELEMETRY_INTERVAL_OPTIONS_HOURS,
@@ -107,6 +108,18 @@ class AppSettingsUpdate(BaseModel):
     )
     ollama_model: str | None = Field(
         default=None, description="Ollama model for unread summaries (e.g. phi3:mini)"
+    )
+    llm_provider: Literal["ollama", "openai", "anthropic"] | None = Field(
+        default=None, description="Unread-summary provider"
+    )
+    llm_api_key: str | None = Field(
+        default=None, description="API key for the summary provider; empty clears it"
+    )
+    reach_analyzer: bool | None = Field(
+        default=None, description="Allow Check Reach lookups against MeshCore Analyzer"
+    )
+    reach_corescope_url: str | None = Field(
+        default=None, description="CoreScope instance URL for Check Reach; empty disables it"
     )
     send_gap_seconds: float | None = Field(
         default=None,
@@ -311,6 +324,21 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
     if update.ollama_model is not None:
         kwargs["ollama_model"] = update.ollama_model.strip()
         logger.info("Updating ollama_model to %r", kwargs["ollama_model"])
+
+    if update.llm_provider is not None:
+        kwargs["llm_provider"] = update.llm_provider
+
+    if update.llm_api_key is not None:
+        kwargs["llm_api_key"] = update.llm_api_key.strip()
+
+    if update.reach_analyzer is not None:
+        kwargs["reach_analyzer"] = update.reach_analyzer
+
+    if update.reach_corescope_url is not None:
+        try:
+            kwargs["reach_corescope_url"] = normalize_corescope_url(update.reach_corescope_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if update.send_gap_seconds is not None:
         logger.info("Updating send_gap_seconds to %s", update.send_gap_seconds)

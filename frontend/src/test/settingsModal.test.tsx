@@ -84,6 +84,10 @@ const baseSettings: AppSettings = {
   ollama_enabled: false,
   ollama_base_url: 'http://localhost:11434',
   ollama_model: '',
+  llm_provider: 'ollama',
+  llm_api_key_set: false,
+  reach_analyzer: false,
+  reach_corescope_url: '',
   send_gap_seconds: 4,
 };
 
@@ -439,15 +443,14 @@ describe('SettingsModal', () => {
     });
   });
 
-  it('saves multi-acks through radio config save', async () => {
+  it('saves multi-acks immediately when toggled', async () => {
     const { onSave } = renderModal();
     openRadioSection();
 
     fireEvent.click(screen.getByLabelText('Extra Direct ACK Transmission'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save Radio Config' }));
 
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ multi_acks_enabled: true }));
+      expect(onSave).toHaveBeenCalledWith({ multi_acks_enabled: true });
     });
   });
 

@@ -21,7 +21,7 @@ A web interface for MeshCore mesh radio networks. The backend connects to a Mesh
 - `frontend/AGENTS.md` - Frontend (React, state management, WebSocket, components)
 
 Ancillary AGENTS.md files which should generally not be reviewed unless specific work is being performed on those features include:
-- `app/fanout/AGENTS_fanout.md` - Fanout bus architecture (MQTT, bots, webhooks, Apprise, SQS)
+- `app/fanout/AGENTS_fanout.md` - Fanout bus architecture (MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS)
 - `frontend/src/components/visualizer/AGENTS_packet_visualizer.md` - Packet visualizer (force-directed graph, advert-path identity, layout engine)
 
 ## Architecture Overview
@@ -77,7 +77,7 @@ Ancillary AGENTS.md files which should generally not be reviewed unless specific
 - Raw packet feed — a debug/observation tool ("radio aquarium"); interesting to watch or copy packets from, but not critical infrastructure
 - Map view — visual display of node locations from advertisements
 - Network visualizer — force-directed graph of mesh topology
-- Fanout integrations (MQTT, bots, webhooks, Apprise, SQS) — see `app/fanout/AGENTS_fanout.md`
+- Fanout integrations (MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS) — see `app/fanout/AGENTS_fanout.md`
 - Read state tracking / mark-all-read — convenience feature for unread badges; no need for transactional atomicity or race-condition hardening
 
 ## Error Handling Philosophy
@@ -200,7 +200,7 @@ This message-layer echo/path handling is independent of raw-packet storage dedup
 │   ├── decoder.py          # Packet decryption
 │   ├── websocket.py        # Real-time broadcasts
 │   ├── push/               # Web Push notification subsystem (VAPID keys, dispatch, send)
-│   └── fanout/             # Fanout bus: MQTT, bots, webhooks, Apprise, SQS (see fanout/AGENTS_fanout.md)
+│   └── fanout/             # Fanout bus: MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS (see fanout/AGENTS_fanout.md)
 ├── frontend/               # React frontend
 │   ├── AGENTS.md           # Frontend documentation
 │   ├── src/
@@ -286,7 +286,7 @@ Key test files:
 - `tests/test_packet_pipeline.py` - End-to-end packet processing, decrypt, dedup, and message creation
 - `tests/test_event_handlers.py` - ACK tracking, fallback DM handling, and event subscription cleanup
 - `tests/test_send_messages.py` - Outgoing DM/channel send workflows, retries, and bot-trigger wiring
-- `tests/test_packets_router.py` - Historical decrypt, maintenance, and raw-packet detail endpoints
+- `tests/test_packets_router.py` - Historical decrypt, maintenance, time-range list, and raw-packet detail endpoints
 - `tests/test_repeater_routes.py` - Repeater command/telemetry/trace pane endpoints
 - `tests/test_room_routes.py` - Room-server login/status/ACL/telemetry endpoints
 - `tests/test_radio_router.py` - Radio config, advert, discovery, trace, and reconnect endpoints
@@ -374,6 +374,7 @@ All endpoints are prefixed with `/api` (e.g., `/api/health`).
 | POST | `/api/messages/channel` | Send channel message (422 over 156 bytes minus `len(radio name) + 2`) |
 | POST | `/api/messages/channel/{message_id}/resend` | Resend channel message (default: byte-perfect within 30s; `?new_timestamp=true`: fresh timestamp, no time limit, creates new message row) |
 | GET | `/api/packets/undecrypted/count` | Count of undecrypted packets |
+| GET | `/api/packets` | List stored raw packets in a time range (keyset pagination, newest first) |
 | GET | `/api/packets/{packet_id}` | Fetch one stored raw packet by row ID for on-demand inspection |
 | POST | `/api/packets/region-backfill` | Re-resolve region scope for stored channel messages with retained raw packets |
 | POST | `/api/packets/decrypt/historical` | Decrypt stored packets |
@@ -451,7 +452,7 @@ Read state (`last_read_at`) is tracked **server-side** for consistency across de
 
 **Note:** These are NOT the same as `Message.conversation_key` (the database field).
 
-### Fanout Bus (MQTT, Bots, Webhooks, Apprise, SQS)
+### Fanout Bus (MQTT, Bots, Webhooks, Apprise, Pushbullet, Pushover, SQS)
 
 All external integrations are managed through the fanout bus (`app/fanout/`). Each integration is a `FanoutModule` with scope-based event filtering, stored in the `fanout_configs` table and managed via `GET/POST/PATCH/DELETE /api/fanout`.
 
@@ -520,7 +521,7 @@ mc.subscribe(EventType.ACK, handler)
 | `MESHCORE_ENABLE_LOCAL_PRIVATE_KEY_EXPORT` | `false` | Enable `GET /api/radio/private-key` to return the in-memory private key as hex. Disabled by default; only enable on a trusted network where you need to retrieve the key (e.g. for backup or migration). |
 | `MESHCORE_VAPID_SUBJECT` | `mailto:noreply@meshcore.local` | Subject (`sub`) claim for Web Push VAPID tokens; must be a `mailto:` or `https:` contact. Apple's push service (APNs) rejects the default `.local` domain with `403 BadJwtToken`, so iOS/Safari operators must set this to a real address. Google FCM (Chrome/Android) accepts the default. |
 
-**Note:** Runtime app settings are stored in the database (`app_settings` table), not environment variables. These include `max_radio_contacts`, `auto_decrypt_dm_on_advert`, `advert_interval`, `last_advert_time`, `last_message_times`, `flood_scope`, `known_regions`, `blocked_keys`, `blocked_names`, `discovery_blocked_types`, `tracked_telemetry_repeaters`, `tracked_telemetry_contacts`, `auto_resend_channel`, `send_gap_seconds`, `telemetry_interval_hours`, `ollama_enabled`, `ollama_base_url`, and `ollama_model`. `max_radio_contacts` is the configured radio contact capacity baseline used by background maintenance: favorites reload first, non-favorite fill targets about 80% of that value, and full offload/reload triggers around 95% occupancy. They are configured via `GET/PATCH /api/settings`. MQTT, bot, webhook, Apprise, and SQS configs are stored in the `fanout_configs` table, managed via `/api/fanout`. `send_gap_seconds` (default 10, 0-30) spaces every outgoing DM, channel send and resend through one shared slot (`paced_send` in `app/services/message_send.py`, applied in `app/routers/messages.py`): the next send waits for the previous one's first echo/ACK and every send waits for 3s with no packets heard (`note_radio_rx` from `on_rx_log_data`), so a bot reply does not land on the flood of the command it answers; `send_gap_seconds` caps the wait. The channel echo watchdog waits 6s (repeaters take 2-5s) and for 3s of quiet air before its one resend, and skips it while a send is queued. If the radio's channel slots appear unstable or another client is mutating them underneath this app, operators can force the old always-reconfigure send path with `MESHCORE_FORCE_CHANNEL_SLOT_RECONFIGURE=true`.
+**Note:** Runtime app settings are stored in the database (`app_settings` table), not environment variables. These include `max_radio_contacts`, `auto_decrypt_dm_on_advert`, `advert_interval`, `last_advert_time`, `last_message_times`, `flood_scope`, `known_regions`, `blocked_keys`, `blocked_names`, `discovery_blocked_types`, `tracked_telemetry_repeaters`, `tracked_telemetry_contacts`, `auto_resend_channel`, `send_gap_seconds`, `telemetry_interval_hours`, `ollama_enabled`, `ollama_base_url`, `ollama_model`, `llm_provider`, `llm_api_key` (write-only; GET returns only `llm_api_key_set`), `reach_analyzer`, and `reach_corescope_url`. `max_radio_contacts` is the configured radio contact capacity baseline used by background maintenance: favorites reload first, non-favorite fill targets about 80% of that value, and full offload/reload triggers around 95% occupancy. They are configured via `GET/PATCH /api/settings`. MQTT, bot, webhook, Apprise, and SQS configs are stored in the `fanout_configs` table, managed via `/api/fanout`. `send_gap_seconds` (default 10, 0-30) spaces every outgoing DM, channel send and resend through one shared slot (`paced_send` in `app/services/message_send.py`, applied in `app/routers/messages.py`): the next send waits for the previous one's first echo/ACK and every send waits for 3s with no packets heard (`note_radio_rx` from `on_rx_log_data`), so a bot reply does not land on the flood of the command it answers; `send_gap_seconds` caps the wait. The channel echo watchdog waits 6s (repeaters take 2-5s) and for 3s of quiet air before its one resend, and skips it while a send is queued. If the radio's channel slots appear unstable or another client is mutating them underneath this app, operators can force the old always-reconfigure send path with `MESHCORE_FORCE_CHANNEL_SLOT_RECONFIGURE=true`.
 
 Byte-perfect channel retries are user-triggered via `POST /api/messages/channel/{message_id}/resend` and are allowed for 30 seconds after the original send.
 

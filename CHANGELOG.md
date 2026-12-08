@@ -1,3 +1,27 @@
+## [3.30.0] - 2026-12-05
+
+* Unread channel summaries can now use OpenAI, any OpenAI-compatible API (OpenRouter, LM Studio, vLLM, llama.cpp server, and others), or Anthropic, in addition to Ollama (#17). Pick a provider, a server URL, a model and an API key in Settings. The API key is write-only: the settings API never returns it.
+* If you already use Ollama, nothing changes.
+
+## [3.29.0] - 2026-12-04
+
+* Feature: Optional Check Reach in the message path view shows how many internet-connected observers heard a message, in which regions, and over how many hops, using MeshCore Analyzer and/or a CoreScope server. Off by default; only the packet hash is sent (#15)
+* Bugfix: Extra Direct ACK Transmission saves as soon as you tick it (#16)
+* Bugfix: Background decryption of old DMs no longer sorts every stored packet for each batch, so it finishes in seconds on large databases
+
+## [3.28.0] - 2026-12-03
+
+* Feature: Apprise, Pushover and Pushbullet let you choose all messages, mentions only, or none for each channel (#13)
+
+## [3.27.0] - 2026-12-02
+
+* Feature: Browse stored packets by time range in the packet feed and mesh visualizer (#10, #11)
+* Feature: Pushover and Pushbullet integrations (#13)
+* Feature: Apprise, Pushover and Pushbullet can send only the channel messages that mention you (#13)
+* Feature: Contact info pane shows a small map for contacts with a location
+* Feature: Packet details open beside the list, so you can click from packet to packet
+* Bugfix: Map tiles load behind proxies that remove the referrer, such as Home Assistant ingress (#12)
+
 ## [3.26.9] - 2026-11-12
 
 * Bugfix: No empty band at the top on iPhone when RemoteTerm is shown in a frame, such as Home Assistant ingress (#9)

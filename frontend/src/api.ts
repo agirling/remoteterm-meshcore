@@ -1,4 +1,5 @@
 import type {
+  PacketReach,
   AppSettings,
   AppSettingsUpdate,
   BulkCreateHashtagChannelsResult,
@@ -16,6 +17,7 @@ import type {
   Message,
   MessagesAroundResponse,
   RawPacket,
+  RawPacketHistoryPage,
   RadioAdvertMode,
   RadioConfig,
   RadioConfigUpdate,
@@ -222,6 +224,7 @@ export const api = {
     }),
   deleteChannel: (key: string) =>
     fetchJson<{ status: string }>(`/channels/${key}`, { method: 'DELETE' }),
+  getPacketReach: (packetId: number) => fetchJson<PacketReach>(`/packets/${packetId}/reach`),
   getChannelDetail: (key: string) => fetchJson<ChannelDetail>(`/channels/${key}/detail`),
   markChannelRead: (key: string) =>
     fetchJson<{ status: string; key: string }>(`/channels/${key}/mark-read`, {
@@ -312,6 +315,18 @@ export const api = {
 
   // Packets
   getPacket: (packetId: number) => fetchJson<RawPacket>(`/packets/${packetId}`),
+  /** One page of stored packets, newest first. `before` is the last packet of the previous page. */
+  getPacketHistory: (
+    params: { since: number; until: number; before?: Pick<RawPacket, 'id' | 'timestamp'> },
+    signal?: AbortSignal
+  ) => {
+    const query = new URLSearchParams({ since: `${params.since}`, until: `${params.until}` });
+    if (params.before) {
+      query.set('before_timestamp', `${params.before.timestamp}`);
+      query.set('before_id', `${params.before.id}`);
+    }
+    return fetchJson<RawPacketHistoryPage>(`/packets?${query}`, { signal });
+  },
   getUndecryptedPacketCount: () => fetchJson<{ count: number }>('/packets/undecrypted/count'),
   decryptHistoricalPackets: (params: {
     key_type: 'channel' | 'contact';

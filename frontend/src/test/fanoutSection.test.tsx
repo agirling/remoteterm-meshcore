@@ -117,6 +117,10 @@ beforeEach(() => {
     ollama_enabled: false,
     ollama_base_url: 'http://localhost:11434',
     ollama_model: '',
+    llm_provider: 'ollama',
+    llm_api_key_set: false,
+    reach_analyzer: false,
+    reach_corescope_url: '',
     send_gap_seconds: 4,
   });
   mockedApi.getRadioConfig.mockResolvedValue({
@@ -140,7 +144,7 @@ describe('SettingsFanoutSection', () => {
     const optionButtons = within(dialog)
       .getAllByRole('button')
       .filter((button) => button.hasAttribute('aria-pressed'));
-    expect(optionButtons).toHaveLength(11);
+    expect(optionButtons).toHaveLength(13);
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Create' })).toBeInTheDocument();
     expect(
@@ -667,6 +671,146 @@ describe('SettingsFanoutSection', () => {
     );
   });
 
+  it('creates Pushover as its own integration, mentions only by default', async () => {
+    mockedApi.createFanoutConfig.mockRejectedValue(new Error('stop here'));
+    renderSection();
+    await openCreateIntegrationDialog();
+    selectCreateIntegration('Pushover');
+    confirmCreateIntegration();
+    fireEvent.change(await screen.findByLabelText('User key'), { target: { value: 'u1' } });
+    fireEvent.change(screen.getByLabelText('Application API token'), { target: { value: 't1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save as Enabled' }));
+
+    await waitFor(() =>
+      expect(mockedApi.createFanoutConfig).toHaveBeenCalledWith({
+        type: 'pushover',
+        name: 'Pushover #1',
+        config: { user_key: 'u1', app_token: 't1', mentions_only: true, include_outgoing: false },
+        scope: { messages: 'all', raw_packets: 'none' },
+        enabled: true,
+      })
+    );
+  });
+
+  it('can enable mentions only for an existing Apprise integration', async () => {
+    const appriseConfig: FanoutConfig = {
+      id: 'ap-1',
+      type: 'apprise',
+      name: 'Apprise Feed',
+      enabled: true,
+      config: {
+        urls: 'discord://abc',
+        preserve_identity: true,
+        markdown_format: true,
+      },
+      scope: { messages: 'all', raw_packets: 'none' },
+      sort_order: 0,
+      created_at: 1000,
+    };
+    mockedApi.getFanoutConfigs.mockResolvedValue([appriseConfig]);
+    mockedApi.updateFanoutConfig.mockResolvedValue({
+      ...appriseConfig,
+      config: { ...appriseConfig.config, mentions_only: true },
+    });
+
+    renderSection();
+    await waitFor(() => expect(screen.getByText('Apprise Feed')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(screen.getByText('← Back to list')).toBeInTheDocument());
+
+    const mentionsOnly = screen.getByLabelText(/Only channel messages that mention me/);
+    expect(mentionsOnly).not.toBeChecked();
+    fireEvent.click(mentionsOnly);
+    fireEvent.click(screen.getByRole('button', { name: 'Save as Enabled' }));
+
+    await waitFor(() =>
+      expect(mockedApi.updateFanoutConfig).toHaveBeenCalledWith('ap-1', {
+        name: 'Apprise Feed',
+        config: {
+          urls: 'discord://abc',
+          preserve_identity: true,
+          markdown_format: true,
+          mentions_only: true,
+        },
+        scope: { messages: 'all', raw_packets: 'none' },
+        enabled: true,
+      })
+    );
+  });
+
+  it('sets all, mentions or none per channel for Apprise', async () => {
+    const appriseConfig: FanoutConfig = {
+      id: 'ap-1',
+      type: 'apprise',
+      name: 'Apprise Feed',
+      enabled: true,
+      config: { urls: 'discord://abc' },
+      scope: { messages: 'all', raw_packets: 'none' },
+      sort_order: 0,
+      created_at: 1000,
+    };
+    mockedApi.getFanoutConfigs.mockResolvedValue([appriseConfig]);
+    mockedApi.updateFanoutConfig.mockResolvedValue(appriseConfig);
+    mockedApi.getChannels.mockResolvedValue(
+      ['Busy', 'Quiet', 'Bot'].map((name) => ({
+        key: name.toUpperCase(),
+        name,
+        is_hashtag: false,
+        on_radio: false,
+        last_read_at: null,
+        favorite: false,
+        muted: false,
+      }))
+    );
+
+    renderSection();
+    await waitFor(() => expect(screen.getByText('Apprise Feed')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+
+    const set = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(`Alerts for ${name}`), { target: { value } });
+    await screen.findByLabelText('Alerts for Busy');
+    set('Busy', 'mentions');
+    set('Bot', 'none');
+    set('Quiet', 'mentions');
+    set('Quiet', 'none');
+    set('Quiet', 'all');
+    expect(screen.getByLabelText('Alerts for Busy')).toHaveValue('mentions');
+    expect(screen.getByLabelText('Alerts for Bot')).toHaveValue('none');
+    expect(screen.getByLabelText('Alerts for Quiet')).toHaveValue('all');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save as Enabled' }));
+    await waitFor(() =>
+      expect(mockedApi.updateFanoutConfig).toHaveBeenCalledWith(
+        'ap-1',
+        expect.objectContaining({
+          config: expect.objectContaining({ channel_mentions_only: { BUSY: true } }),
+          scope: {
+            messages: { channels: { except: ['BOT'] }, contacts: { except: [] } },
+            raw_packets: 'none',
+          },
+        })
+      )
+    );
+
+    // In "only listed" mode, picking a level includes the channel.
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await screen.findByLabelText('Alerts for Busy');
+    fireEvent.click(screen.getByLabelText('Only listed channels/contacts'));
+    expect(screen.getByLabelText('Alerts for Quiet')).toHaveValue('none');
+    set('Quiet', 'mentions');
+    fireEvent.click(screen.getByRole('button', { name: 'Save as Enabled' }));
+    await waitFor(() =>
+      expect(mockedApi.updateFanoutConfig).toHaveBeenLastCalledWith(
+        'ap-1',
+        expect.objectContaining({
+          scope: { messages: { channels: ['QUIET'], contacts: [] }, raw_packets: 'none' },
+        })
+      )
+    );
+  });
+
   it('new draft names increment within the integration type', async () => {
     mockedApi.getFanoutConfigs.mockResolvedValue([
       webhookConfig,
@@ -1164,6 +1308,10 @@ describe('SettingsFanoutSection', () => {
       ollama_enabled: false,
       ollama_base_url: 'http://localhost:11434',
       ollama_model: '',
+      llm_provider: 'ollama',
+      llm_api_key_set: false,
+      reach_analyzer: false,
+      reach_corescope_url: '',
       send_gap_seconds: 4,
     });
 
