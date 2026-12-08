@@ -61,6 +61,8 @@ def _config_to_settings(config: dict) -> SimpleNamespace:
         community_mqtt_email=config.get("email", ""),
         community_mqtt_token_audience=config.get("token_audience", ""),
         community_mqtt_websocket_path=config.get("websocket_path", "/"),
+        community_mqtt_meshtender_tx=config.get("meshtender_tx", False),
+        community_mqtt_meshtender_server_key=config.get("meshtender_server_key", ""),
     )
 
 

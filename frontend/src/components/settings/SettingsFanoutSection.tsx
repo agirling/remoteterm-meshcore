@@ -1746,6 +1746,35 @@ function MqttCommunityConfigEditor({
           <code>{DEFAULT_COMMUNITY_PACKET_TOPIC_TEMPLATE}</code>
         </p>
       </div>
+
+      <div className="space-y-2">
+        <label className="flex items-center gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={!!config.meshtender_tx}
+            onChange={(e) => onChange({ ...config, meshtender_tx: e.target.checked })}
+            className="h-4 w-4 rounded border-border"
+          />
+          <span className="text-sm">Allow MeshTender to transmit through this radio</span>
+        </label>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          Subscribes to <code>meshtender/v1/&lt;KEY&gt;/tx</code> and transmits packets signed by
+          the MeshTender server key. The broker must allow that subscription. Needs firmware 1.17 or
+          newer.
+        </p>
+        {!!config.meshtender_tx && (
+          <>
+            <Label htmlFor="fanout-comm-meshtender-key">MeshTender Server Key</Label>
+            <Input
+              id="fanout-comm-meshtender-key"
+              type="text"
+              placeholder="Default: MeshTender production key"
+              value={(config.meshtender_server_key as string | undefined) ?? ''}
+              onChange={(e) => onChange({ ...config, meshtender_server_key: e.target.value })}
+            />
+          </>
+        )}
+      </div>
     </div>
   );
 }

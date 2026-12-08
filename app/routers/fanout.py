@@ -30,6 +30,7 @@ _VALID_TYPES = {
 }
 
 _IATA_RE = re.compile(r"^[A-Z]{3}$")
+_MESHTENDER_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
 _DEFAULT_COMMUNITY_MQTT_TOPIC_TEMPLATE = "meshcore/{IATA}/{PUBLIC_KEY}/packets"
 _DEFAULT_COMMUNITY_MQTT_BROKER_HOST = "mqtt-us-v1.letsmesh.net"
 _DEFAULT_COMMUNITY_MQTT_BROKER_PORT = 443
@@ -185,6 +186,15 @@ def _validate_mqtt_community_config(config: dict) -> None:
         topic_template = _DEFAULT_COMMUNITY_MQTT_TOPIC_TEMPLATE
 
     config["topic_template"] = _normalize_community_topic_template(topic_template)
+
+    config["meshtender_tx"] = bool(config.get("meshtender_tx", False))
+    server_key = str(config.get("meshtender_server_key", "")).strip().lower()
+    if server_key and not _MESHTENDER_KEY_RE.fullmatch(server_key):
+        raise HTTPException(
+            status_code=400,
+            detail="meshtender_server_key must be 64 hex characters",
+        )
+    config["meshtender_server_key"] = server_key
 
 
 def _validate_bot_config(config: dict) -> None:
